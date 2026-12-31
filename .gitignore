@@ -1,0 +1,10 @@
+# Служебные файлы PandaCode
+.pandacode/
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.idea/
+.vscode/

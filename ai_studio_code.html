@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ЛФК 3D: Человекоподобный андроид + инфографика</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; overflow: hidden; background: linear-gradient(180deg, #eef3f7 0%, #dde6ee 100%); color: #1b2a36; }
+    #scene { width: 100vw; height: 100vh; display: block; }
+
+    .callout {
+      position: fixed; left: 0; top: 0; pointer-events: none; display: none;
+      background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(6px);
+      border: 1px solid #d0dde7; border-radius: 10px;
+      padding: 4px 10px; font-size: 12px; font-weight: 600;
+      box-shadow: 0 4px 14px rgba(15, 35, 55, 0.1);
+      white-space: nowrap; will-change: transform;
+    }
+    .callout.accent { border-color: #0ea5a4; color: #0b6e6d; }
+    .callout.warn   { border-color: #f59e0b; color: #9a5b04; }
+
+    .badge {
+      position: fixed; top: 14px; left: 16px; font-size: 12px;
+      background: rgba(255,255,255,0.92); border: 1px solid #d5e1eb;
+      padding: 7px 12px; border-radius: 10px; color: #364f63;
+      box-shadow: 0 4px 12px rgba(15, 35, 55, 0.06);
+    }
+
+    .hud {
+      position: fixed; left: 16px; right: 16px; bottom: 16px;
+      display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between;
+      pointer-events: none;
+    }
+    .panel {
+      pointer-events: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px);
+      border: 1px solid #d5e1eb; border-radius: 14px; padding: 8px 10px;
+      box-shadow: 0 6px 20px rgba(15, 35, 55, 0.08);
+    }
+    button {
+      border: 1px solid #cad7e3; background: #fff; color: #1b2a36;
+      border-radius: 9px; padding: 6px 10px; font-size: 12.5px; cursor: pointer;
+    }
+    button:hover { background: #edf4f9; }
+    button.active { background: #0ea5a4; color: #fff; border-color: #0ea5a4; }
+    .sep { width: 1px; height: 18px; background: #d5e1eb; margin: 0 2px; }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="status" class="badge">Загрузка 3D-андроида...</div>
+
+  <div id="lbl-knee" class="callout accent">Колено: —°</div>
+  <div id="lbl-spine" class="callout warn">Ось позвоночника</div>
+
+  <div class="hud">
+    <div class="panel" id="anim-panel">
+      <button id="btn-play" class="active">Пауза</button>
+      <button id="btn-speed">1×</button>
+      <span class="sep"></span>
+      <!-- Кнопки анимаций появятся автоматически из GLB -->
+    </div>
+    <div class="panel">
+      <button data-style="ceramic" class="active">Керамика</button>
+      <button data-style="graphite">Графит</button>
+      <span class="sep"></span>
+      <button data-cam="three">3/4</button>
+      <button data-cam="side">Сбоку</button>
+      <button data-cam="front">Спереди</button>
+    </div>
+  </div>
+
+  <script>
+    window.__ok = false;
+    setTimeout(() => {
+      if (!window.__ok) {
+        document.getElementById('status').textContent =
+          'Не загрузился Three.js с CDN. Проверьте интернет/VPN или замените jsdelivr на unpkg (см. F12 → Console).';
+      }
+    }, 5000);
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    window.__ok = true;
+    const statusEl = document.getElementById('status');
+
+    // === 1. Сцена и студийный свет ===
+    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('scene'), antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.05, 50);
+    camera.position.set(1.85, 1.35, 2.35);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.92, 0);
+    controls.enableDamping = true;
+    controls.update();
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb8c9d9, 1.3));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    keyLight.position.set(2.5, 4.5, 3);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xa5f3fc, 0.8);
+    rimLight.position.set(-2.5, 2.5, -2.5);
+    scene.add(rimLight);
+
+    // Платформа / коврик
+    const floor = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.08, 0.02, 64),
+      new THREE.MeshStandardMaterial({ color: 0xe6eef4, roughness: 0.85, metalness: 0.05 })
+    );
+    floor.position.y = -0.01;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const ringFloor = new THREE.Mesh(
+      new THREE.RingGeometry(0.92, 0.95, 64),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5a4, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    ringFloor.rotation.x = -Math.PI / 2;
+    ringFloor.position.y = 0.002;
+    scene.add(ringFloor);
+
+    // === 2. Инфографика поверх тела (depthTest: false = видна сквозь торс) ===
+    const kneeRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.075, 0.009, 12, 32),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5a4, transparent: true, opacity: 0.95, depthTest: false })
+    );
+    kneeRing.renderOrder = 10;
+    kneeRing.visible = false;
+    scene.add(kneeRing);
+
+    const arcGeo = new THREE.BufferGeometry();
+    const arcLine = new THREE.Line(
+      arcGeo,
+      new THREE.LineBasicMaterial({ color: 0x0ea5a4, depthTest: false })
+    );
+    arcLine.renderOrder = 10;
+    scene.add(arcLine);
+
+    const spineGeo = new THREE.BufferGeometry();
+    const spineLine = new THREE.Line(
+      spineGeo,
+      new THREE.LineDashedMaterial({ color: 0xf59e0b, dashSize: 0.045, gapSize: 0.025, depthTest: false })
+    );
+    spineLine.renderOrder = 9;
+    scene.add(spineLine);
+
+    // === 3. Загрузка реального андроида Xbot.glb ===
+    const MODEL_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Xbot.glb';
+    const normalizeBone = s => s.toLowerCase().replace(/^mixamorig[:_]?/, '');
+
+    const bones = {};
+    const bodyMats = [];
+    const jointMats = [];
+    let mixer = null;
+    let currentAction = null;
+    const actions = {};
+
+    function applyAndroidStyle(mode) {
+      if (mode === 'ceramic') {
+        bodyMats.forEach(m => { m.color.setHex(0xe8eff5); m.roughness = 0.34; m.metalness = 0.12; });
+        jointMats.forEach(m => { m.color.setHex(0x334756); m.roughness = 0.42; m.metalness = 0.45; });
+      } else {
+        bodyMats.forEach(m => { m.color.setHex(0x3a4a58); m.roughness = 0.30; m.metalness = 0.60; });
+        jointMats.forEach(m => { m.color.setHex(0x0ea5a4); m.roughness = 0.38; m.metalness = 0.30; });
+      }
+    }
+
+    // === 2.5. Коррекция фигуры: стройный человекоподобный торс вместо шаров ===
+    const TORSO_JOINTS = ['hips', 'spine', 'spine1', 'spine2', 'neck', 'leftshoulder', 'rightshoulder', 'leftarm', 'rightarm'];
+    const DROP_SURF = ['hips', 'spine1', 'spine2', 'leftshoulder', 'rightshoulder'];
+    const DROP_BALLS = ['hips', 'spine', 'leftarm', 'rightarm', 'leftupleg', 'rightupleg'];
+
+    // Пропорции стройной фигуры (модель ~1.8 м): плечи шире бёдер, узкая талия
+    const SLIM = {
+      leftupleg:    { part: 'thigh', sx: 0.74, sz: 0.84, x:  0.082, z: 0.005, inX: -0.004, taper: 0.30 },
+      rightupleg:   { part: 'thigh', sx: 0.74, sz: 0.84, x: -0.082, z: 0.005, inX:  0.004, taper: 0.30 },
+      leftleg:      { part: 'calf', sx: 0.84, sz: 0.88, x:  0.082, z: 0.005, ball: 0.80, cx:  0.082, cy: 0.529 },
+      rightleg:     { part: 'calf', sx: 0.84, sz: 0.88, x: -0.082, z: 0.005, ball: 0.80, cx: -0.082, cy: 0.529 },
+      leftarm:      { part: 'arm', sy: 0.88, sz: 0.88, y: 1.438, z: -0.050 },
+      rightarm:     { part: 'arm', sy: 0.88, sz: 0.88, y: 1.438, z: -0.050 },
+      leftforearm:  { part: 'arm', sy: 0.88, sz: 0.88, y: 1.438, z: -0.050, ball: 0.88, cx:  0.430, cy: 1.438 },
+      rightforearm: { part: 'arm', sy: 0.88, sz: 0.88, y: 1.438, z: -0.050, ball: 0.88, cx: -0.430, cy: 1.438 },
+    };
+
+    // Профиль торса по высоте: [y, полуширина, глубина вперёд, глубина назад, центр по z, степень суперэллипса]
+    const TORSO_KEYS = [
+      [0.846, 0.018, 0.022, 0.024, -0.002, 2.00],
+      [0.860, 0.066, 0.058, 0.064, -0.002, 2.00],
+      [0.880, 0.108, 0.078, 0.087, -0.002, 2.05],
+      [0.905, 0.134, 0.089, 0.099, -0.002, 2.08],
+      [0.940, 0.150, 0.096, 0.108, -0.001, 2.12],
+      [0.975, 0.153, 0.098, 0.110,  0.000, 2.12],
+      [1.010, 0.149, 0.098, 0.106,  0.001, 2.08],
+      [1.045, 0.142, 0.097, 0.100,  0.002, 2.04],
+      [1.080, 0.135, 0.095, 0.093,  0.003, 2.00],
+      [1.115, 0.132, 0.094, 0.089,  0.004, 2.00],
+      [1.150, 0.137, 0.097, 0.091,  0.004, 2.02],
+      [1.195, 0.148, 0.105, 0.095,  0.003, 2.08],
+      [1.245, 0.159, 0.112, 0.100,  0.001, 2.15],
+      [1.295, 0.168, 0.118, 0.103,  0.000, 2.20],
+      [1.345, 0.174, 0.119, 0.104, -0.001, 2.26],
+      [1.390, 0.180, 0.114, 0.102, -0.002, 2.32],
+      [1.425, 0.190, 0.104, 0.098, -0.004, 2.36],
+      [1.452, 0.202, 0.093, 0.092, -0.006, 2.36],
+      [1.474, 0.192, 0.083, 0.084, -0.008, 2.28],
+      [1.494, 0.160, 0.073, 0.076, -0.010, 2.16],
+      [1.512, 0.120, 0.064, 0.067, -0.012, 2.06],
+      [1.527, 0.086, 0.057, 0.060, -0.013, 2.00],
+      [1.538, 0.063, 0.053, 0.055, -0.013, 2.00],
+      [1.548, 0.046, 0.047, 0.048, -0.013, 2.00],
+      [1.553, 0.038, 0.040, 0.040, -0.013, 2.00],
+    ];
+
+    const smooth = (a, b, x) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const gauss = (x, mu, sigma) => Math.exp(-((x - mu) * (x - mu)) / (2 * sigma * sigma));
+
+    // Монотонный кубический сплайн (Fritsch–Carlson) — без выбросов между ключами
+    function makePchip(xs, ys) {
+      const n = xs.length, d = [], m = new Array(n);
+      for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
+      m[0] = d[0]; m[n - 1] = d[n - 2];
+      for (let i = 1; i < n - 1; i++) {
+        if (d[i - 1] * d[i] <= 0) m[i] = 0;
+        else {
+          const h0 = xs[i] - xs[i - 1], h1 = xs[i + 1] - xs[i];
+          const w1 = 2 * h1 + h0, w2 = h1 + 2 * h0;
+          m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+        }
+      }
+      return x => {
+        if (x <= xs[0]) return ys[0];
+        if (x >= xs[n - 1]) return ys[n - 1];
+        let i = 0;
+        while (i < n - 2 && x > xs[i + 1]) i++;
+        const h = xs[i + 1] - xs[i], t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+        return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i]
+             + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+      };
+    }
+
+    // Удаляем треугольники, целиком принадлежащие старым деталям (доминирующая кость вершины)
+    function trimTorso(geo, skeleton, dropKeys) {
+      const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+      const dom = new Uint16Array(si.count);
+      for (let i = 0; i < si.count; i++) {
+        let best = 0, bw = -1;
+        for (let k = 0; k < 4; k++) {
+          const w = sw.getComponent(i, k);
+          if (w > bw) { bw = w; best = si.getComponent(i, k); }
+        }
+        dom[i] = best;
+      }
+      const drop = new Uint8Array(skeleton.bones.length);
+      skeleton.bones.forEach((b, i) => { if (dropKeys.includes(normalizeBone(b.name))) drop[i] = 1; });
+      const idx = geo.index.array, kept = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        if (drop[dom[idx[t]]] && drop[dom[idx[t + 1]]] && drop[dom[idx[t + 2]]]) continue;
+        kept.push(idx[t], idx[t + 1], idx[t + 2]);
+      }
+      geo.setIndex(kept);
+      return dom;
+    }
+
+    // Утончаем конечности: позиции масштабируем вокруг оси сустава, нормали — обратной транспонированной
+    function slimGeometry(geo, skeleton, dom, isJoints) {
+      const p = geo.attributes.position, nrm = geo.attributes.normal;
+      for (let i = 0; i < p.count; i++) {
+        const s = SLIM[normalizeBone(skeleton.bones[dom[i]].name)];
+        if (!s) continue;
+        let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        let nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i);
+        if (s.part === 'thigh') {
+          // бедро сужается к верху и плавно «заправляется» под таз
+          const q = smooth(0.905, 0.985, y);
+          const fx = s.sx * (1 - s.taper * q), fz = s.sz * (1 - s.taper * 0.55 * q);
+          x = s.x + s.inX + (x - s.x) * fx; z = s.z + (z - s.z) * fz;
+          nx /= fx; nz /= fz;
+        } else if (s.part === 'calf') {
+          x = s.x + (x - s.x) * s.sx; z = s.z + (z - s.z) * s.sz;
+          nx /= s.sx; nz /= s.sz;
+        } else {
+          y = s.y + (y - s.y) * s.sy; z = s.z + (z - s.z) * s.sz;
+          ny /= s.sy; nz /= s.sz;
+        }
+        if (isJoints && s.ball) {
+          // поджимаем шар сустава к его центру, чтобы он не выпирал из оболочки
+          x = s.cx + (x - s.cx) * s.ball; y = s.cy + (y - s.cy) * s.ball; z = s.z + (z - s.z) * s.ball;
+          nx /= s.ball; ny /= s.ball; nz /= s.ball;
+        }
+        const len = Math.hypot(nx, ny, nz) || 1;
+        p.setXYZ(i, x, y, z);
+        nrm.setXYZ(i, nx / len, ny / len, nz / len);
+      }
+      p.needsUpdate = true; nrm.needsUpdate = true;
+      geo.computeBoundingSphere(); geo.computeBoundingBox();
+    }
+
+    // Параметрический торс: плавный «лофт» сечений-суперэллипсов с рельефом и скиннингом по позвоночнику
+    function buildHumanTorso(skeleton, material) {
+      const ys = TORSO_KEYS.map(k => k[0]);
+      const fw = makePchip(ys, TORSO_KEYS.map(k => k[1]));
+      const ff = makePchip(ys, TORSO_KEYS.map(k => k[2]));
+      const fb = makePchip(ys, TORSO_KEYS.map(k => k[3]));
+      const fz = makePchip(ys, TORSO_KEYS.map(k => k[4]));
+      const fn = makePchip(ys, TORSO_KEYS.map(k => k[5]));
+      const y0 = ys[0], y1 = ys[ys.length - 1];
+
+      const SEG = 72, RINGS = 128;
+      const pos = [], uv = [], sIdx = [], sWt = [];
+      const J = {};
+      TORSO_JOINTS.forEach(k => { J[k] = skeleton.bones.findIndex(b => normalizeBone(b.name) === k); });
+
+      const addVertex = (x, y, z, u, v) => {
+        pos.push(x, y, z); uv.push(u, v);
+        const w = {};
+        const sA = smooth(1.02, 1.142, y), sB = smooth(1.142, 1.243, y), sC = smooth(1.243, 1.334, y);
+        w.hips = 1 - sA; w.spine = sA * (1 - sB); w.spine1 = sB * (1 - sC); w.spine2 = sC;
+
+        const ax = Math.abs(x), side = x >= 0 ? 'left' : 'right';
+        // плечевой пояс: от груди к ключице, затем к дельте (частично следует за рукой)
+        const shAmt = smooth(0.075, 0.150, ax) * smooth(1.335, 1.415, y);
+        if (shAmt > 1e-4 && w.spine2 > 0) {
+          const take = w.spine2 * shAmt;
+          const armFrac = smooth(0.132, 0.198, ax);
+          w.spine2 -= take;
+          w[side + 'shoulder'] = take * (1 - armFrac);
+          w[side + 'arm'] = take * armFrac;
+        }
+        // основание шеи плавно переходит на кость Neck
+        const nk = smooth(1.495, 1.548, y) * (1 - smooth(0.045, 0.105, ax));
+        if (nk > 1e-4 && w.spine2 > 0) {
+          const take = w.spine2 * nk;
+          w.spine2 -= take; w.neck = take;
+        }
+
+        const top = Object.entries(w).filter(([, val]) => val > 1e-4).sort((a, b) => b[1] - a[1]).slice(0, 4);
+        const sum = top.reduce((s, [, val]) => s + val, 0) || 1;
+        for (let k = 0; k < 4; k++) {
+          sIdx.push(k < top.length ? J[top[k][0]] : 0);
+          sWt.push(k < top.length ? top[k][1] / sum : 0);
+        }
+      };
+
+      for (let r = 0; r <= RINGS; r++) {
+        const t = r / RINGS;
+        const y = y0 + (y1 - y0) * t;
+        const w = fw(y), df = ff(y), db = fb(y), cz = fz(y), n = fn(y), e = 2 / n;
+        for (let s = 0; s < SEG; s++) {
+          const th = (s / SEG) * Math.PI * 2;
+          const c = Math.cos(th), sn = Math.sin(th);
+          const x = w * Math.sign(c) * Math.pow(Math.abs(c), e);
+          let z = cz + (sn >= 0 ? df : db) * Math.sign(sn) * Math.pow(Math.abs(sn), e);
+          // лёгкий человеческий рельеф: грудные, грудина, борозда спины, лопатки, ягодицы
+          if (sn > 0) {
+            const m = Math.pow(sn, 0.55);
+            const pec = gauss(Math.abs(x), 0.068, 0.044) * gauss(y, 1.342, 0.040);
+            const sternum = gauss(x, 0, 0.014) * gauss(y, 1.340, 0.065);
+            z += (0.0055 * pec - 0.0020 * sternum) * m;
+          } else {
+            const m = Math.pow(-sn, 0.55);
+            const furrow = gauss(x, 0, 0.015) * gauss(y, 1.27, 0.17);
+            const blades = gauss(Math.abs(x), 0.074, 0.040) * gauss(y, 1.365, 0.045);
+            const cleft = gauss(x, 0, 0.016) * gauss(y, 0.952, 0.058);
+            const glute = gauss(Math.abs(x), 0.072, 0.050) * gauss(y, 0.952, 0.048);
+            z += (0.0045 * furrow - 0.0038 * blades + 0.011 * cleft - 0.0055 * glute) * m;
+          }
+          addVertex(x, y, z, s / SEG, t);
+        }
+      }
+
+      const idx = [];
+      for (let r = 0; r < RINGS; r++) {
+        for (let s = 0; s < SEG; s++) {
+          const a = r * SEG + s, b = r * SEG + (s + 1) % SEG;
+          const c = (r + 1) * SEG + s, d = (r + 1) * SEG + (s + 1) % SEG;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      // крышки (нижняя уходит в промежность, верхняя спрятана в шаре шеи)
+      const cB = pos.length / 3; addVertex(0, y0 - 0.005, fz(y0), 0.5, 0);
+      const cT = pos.length / 3; addVertex(0, y1 + 0.002, fz(y1), 0.5, 1);
+      for (let s = 0; s < SEG; s++) {
+        const n1 = (s + 1) % SEG;
+        idx.push(cB, s, n1);
+        idx.push(cT, RINGS * SEG + n1, RINGS * SEG + s);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
+      geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      geo.computeBoundingSphere(); geo.computeBoundingBox();
+
+      const mesh = new THREE.SkinnedMesh(geo, material);
+      mesh.name = 'HumanTorso';
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      return mesh;
+    }
+
+    const animPanel = document.getElementById('anim-panel');
+    const clipLabels = {
+      idle: 'Стойка', walk: 'Ходьба', run: 'Бег',
+      agree: 'Наклон головы', headShake: 'Поворот шеи',
+      sad_pose: 'Сутулость', sneak_pose: 'Полуприсед',
+    };
+
+    new GLTFLoader().load(
+      MODEL_URL,
+      gltf => {
+        const model = gltf.scene;
+        let surfMesh = null, jointsMesh = null;
+        model.traverse(obj => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            obj.material = obj.material.clone();
+            const n = (obj.name + ' ' + (obj.material.name || '')).toLowerCase();
+            if (n.includes('joint')) jointMats.push(obj.material);
+            else bodyMats.push(obj.material);
+            if (obj.isSkinnedMesh) {
+              if (n.includes('joint')) jointsMesh = obj;
+              else if (!surfMesh) surfMesh = obj;
+            }
+          }
+          if (obj.isBone || obj.type === 'Object3D') {
+            const key = normalizeBone(obj.name);
+            if (['hips', 'spine', 'spine2', 'head', 'leftupleg', 'leftleg', 'leftfoot'].includes(key)) {
+              bones[key] = obj;
+            }
+          }
+        });
+
+        // === Коррекция фигуры: убираем старые шары и броневые панели торса, утончаем конечности, ставим новый торс ===
+        let torso = null;
+        if (surfMesh && jointsMesh) {
+          const skeleton = surfMesh.skeleton;
+          slimGeometry(surfMesh.geometry, skeleton, trimTorso(surfMesh.geometry, skeleton, DROP_SURF), false);
+          slimGeometry(jointsMesh.geometry, skeleton, trimTorso(jointsMesh.geometry, skeleton, DROP_BALLS), true);
+
+          const torsoMat = new THREE.MeshStandardMaterial({ color: 0xe8eff5, roughness: 0.34, metalness: 0.12 });
+          torsoMat.name = 'HumanTorsoCeramic';
+          bodyMats.push(torsoMat);
+          torso = buildHumanTorso(skeleton, torsoMat);
+          surfMesh.parent.add(torso);
+          torso.position.copy(surfMesh.position);
+          torso.quaternion.copy(surfMesh.quaternion);
+          torso.scale.copy(surfMesh.scale);
+          torso.bindMode = surfMesh.bindMode;
+          torso.bind(skeleton, surfMesh.bindMatrix);
+          torso.updateMatrixWorld(true);
+        }
+
+        applyAndroidStyle('ceramic');
+        scene.add(model);
+        kneeRing.visible = true;
+
+        // Автоматические кнопки под все клипы внутри GLB
+        mixer = new THREE.AnimationMixer(model);
+        gltf.animations.forEach(clip => {
+          actions[clip.name] = mixer.clipAction(clip);
+          const btn = document.createElement('button');
+          btn.textContent = clipLabels[clip.name] || clip.name;
+          btn.onclick = () => switchClip(clip.name, btn);
+          animPanel.appendChild(btn);
+        });
+
+        const initial = actions.walk ? 'walk' : gltf.animations[0]?.name;
+        if (initial) {
+          const btn = [...animPanel.querySelectorAll('button')].find(
+            b => b.textContent === (clipLabels[initial] || initial)
+          );
+          switchClip(initial, btn);
+        }
+
+        statusEl.textContent = 'Андроид X Bot загружен — покрутите мышью или выберите движение';
+      },
+      xhr => {
+        if (xhr.total > 0) {
+          statusEl.textContent = `Загрузка 3D-андроида: ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
+        }
+      },
+      err => {
+        statusEl.textContent = 'Ошибка загрузки Xbot.glb: ' + (err.message || 'проверьте сеть / VPN');
+      }
+    );
+
+    function switchClip(name, btn) {
+      const next = actions[name];
+      if (!next) return;
+      next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+      if (currentAction && currentAction !== next) currentAction.crossFadeTo(next, 0.3, true);
+      currentAction = next;
+      animPanel.querySelectorAll('button').forEach(b => {
+        if (b.id !== 'btn-play' && b.id !== 'btn-speed') b.classList.remove('active');
+      });
+      if (btn) btn.classList.add('active');
+    }
+
+    // === 4. Управление ===
+    let playing = true, speed = 1, camGoal = null, elapsed = 0;
+    const btnPlay = document.getElementById('btn-play');
+    const btnSpeed = document.getElementById('btn-speed');
+    btnPlay.onclick = () => {
+      playing = !playing;
+      btnPlay.textContent = playing ? 'Пауза' : 'Пуск';
+      btnPlay.classList.toggle('active', playing);
+    };
+    btnSpeed.onclick = () => {
+      speed = speed === 1 ? 0.5 : speed === 0.5 ? 0.25 : 1;
+      btnSpeed.textContent = `${speed}×`;
+    };
+
+    document.querySelectorAll('[data-style]').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('[data-style]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyAndroidStyle(btn.dataset.style);
+      };
+    });
+
+    const cams = {
+      three: { pos: [1.85, 1.35, 2.35], target: [0, 0.92, 0] },
+      side:  { pos: [2.75, 1.15, 0.15], target: [0, 0.90, 0] },
+      front: { pos: [0.05, 1.25, 2.85], target: [0, 0.92, 0] },
+    };
+    document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => { camGoal = cams[b.dataset.cam]; });
+
+    // === 5. Привязка HTML-подписей ===
+    const lblKnee = document.getElementById('lbl-knee');
+    const lblSpine = document.getElementById('lbl-spine');
+    const tmp = new THREE.Vector3();
+    function pinLabel(el, pos, ox = 0, oy = 0) {
+      tmp.copy(pos).project(camera);
+      if (tmp.z > 1) { el.style.display = 'none'; return; }
+      el.style.display = 'block';
+      const x = (tmp.x * 0.5 + 0.5) * window.innerWidth + ox;
+      const y = (-tmp.y * 0.5 + 0.5) * window.innerHeight + oy;
+      el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+    }
+
+    // === 6. Главный цикл ===
+    const clock = new THREE.Clock();
+    const pHip = new THREE.Vector3(), pKnee = new THREE.Vector3(), pFoot = new THREE.Vector3();
+    const pSpine = new THREE.Vector3(), pHead = new THREE.Vector3();
+    const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), axis = new THREE.Vector3();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      if (playing) {
+        elapsed += dt;
+        if (mixer) mixer.update(dt * speed);
+      }
+
+      if (bones.leftupleg && bones.leftleg && bones.leftfoot) {
+        bones.leftupleg.getWorldPosition(pHip);
+        bones.leftleg.getWorldPosition(pKnee);
+        bones.leftfoot.getWorldPosition(pFoot);
+
+        kneeRing.position.copy(pKnee);
+        kneeRing.lookAt(camera.position);
+        kneeRing.scale.setScalar(1 + 0.12 * Math.sin(elapsed * 5));
+
+        v1.subVectors(pHip, pKnee).normalize();
+        v2.subVectors(pFoot, pKnee).normalize();
+        const rad = v1.angleTo(v2);
+        lblKnee.textContent = `Колено: ${Math.round(THREE.MathUtils.radToDeg(rad))}°`;
+        pinLabel(lblKnee, pKnee, 66, -12);
+
+        axis.crossVectors(v1, v2);
+        if (axis.lengthSq() < 1e-5) axis.set(-1, 0, 0); else axis.normalize();
+        const pts = [];
+        for (let i = 0; i <= 18; i++) {
+          pts.push(v1.clone().applyAxisAngle(axis, (rad * i) / 18).multiplyScalar(0.16).add(pKnee));
+        }
+        arcGeo.setFromPoints(pts);
+      }
+
+      if (bones.hips && bones.spine2 && bones.head) {
+        bones.hips.getWorldPosition(pHip);
+        bones.spine2.getWorldPosition(pSpine);
+        bones.head.getWorldPosition(pHead);
+        spineGeo.setFromPoints([pHip, pSpine, pHead]);
+        spineLine.computeLineDistances();
+        pinLabel(lblSpine, pSpine, -78, -18);
+      }
+
+      if (camGoal) {
+        camera.position.lerp(new THREE.Vector3(...camGoal.pos), 0.1);
+        controls.target.lerp(new THREE.Vector3(...camGoal.target), 0.1);
+        if (camera.position.distanceTo(new THREE.Vector3(...camGoal.pos)) < 0.02) camGoal = null;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
